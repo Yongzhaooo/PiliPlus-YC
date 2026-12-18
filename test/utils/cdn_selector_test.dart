@@ -36,6 +36,7 @@ void main() {
   setUp(() {
     VideoUtils.cdnService = CDNService.auto;
     VideoUtils.disableAudioCDN = false;
+    CdnSelector.persist = false;
     CdnSelector.reset();
   });
 
@@ -98,7 +99,7 @@ void main() {
         _url(slow),
         _url(fast),
       ], size: size),
-      (url: _url(fast), enough: true),
+      (url: _url(fast), end: RaceEnd.finished),
     );
   });
 
@@ -116,11 +117,11 @@ void main() {
         size: size,
         timeout: const Duration(milliseconds: 500),
       ),
-      (url: _url(slow), enough: true),
+      (url: _url(slow), end: RaceEnd.timeout),
     );
     expect(await CdnSelector.race([_url(denied)], size: size), (
       url: null,
-      enough: false,
+      end: RaceEnd.failed,
     ));
   });
 
@@ -137,15 +138,65 @@ void main() {
     });
     expect(
       await CdnSelector.race([_url(bursty), _url(steady)], size: size),
-      (url: _url(steady), enough: true),
+      (url: _url(steady), end: RaceEnd.finished),
     );
+  });
+
+  test('a timeout leader becomes reliable only after repeated wins', () {
+    const leading = (url: akamai, end: RaceEnd.timeout);
+    CdnSelector.save(leading);
+    expect(CdnSelector.bestHost, CDNService.akamai.host);
+    expect(CdnSelector.isReliable, isFalse);
+    CdnSelector.save((url: cosov, end: RaceEnd.timeout));
+    CdnSelector.save(leading);
+    CdnSelector.save(leading);
+    expect(CdnSelector.isReliable, isFalse);
+    CdnSelector.save(leading);
+    expect(CdnSelector.isReliable, isTrue);
+  });
+
+  test('a short file never becomes reliable, a finished race does', () {
+    for (var i = 0; i < 5; i++) {
+      CdnSelector.save((url: akamai, end: RaceEnd.short));
+    }
+    expect(CdnSelector.isReliable, isFalse);
+    CdnSelector.save((url: cosov, end: RaceEnd.finished));
+    expect(CdnSelector.isReliable, isTrue);
+  });
+
+  test('race samples from the requested offset', () async {
+    String? range;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) {
+      range = request.headers.value(HttpHeaders.rangeHeader);
+      request.response
+        ..statusCode = HttpStatus.partialContent
+        ..add(List.filled(size, 0))
+        ..close();
+    });
+    await CdnSelector.race([_url(server)], size: size, offset: 1000);
+    expect(range, 'bytes=1000-${1000 + size - 1}');
+  });
+
+  test('a known host is kept without testing again', () async {
+    CdnSelector.reset(CDNService.cosov.host);
+    await CdnSelector.prepare([akamai, cosov]);
+    expect(CdnSelector.bestHost, CDNService.cosov.host);
+  });
+
+  test('a failed retest keeps the host and is rate limited', () async {
+    CdnSelector.reset(CDNService.cosov.host);
+    expect(await CdnSelector.retest(const []), isFalse);
+    expect(CdnSelector.bestHost, CDNService.cosov.host);
+    expect(await CdnSelector.retest(const []), isFalse);
   });
 
   test('a file shorter than the sample is not conclusive', () async {
     final short = await _serve((r) => r.add(List.filled(1024, 0)));
     expect(
       await CdnSelector.race([_url(short)], size: size),
-      (url: _url(short), enough: false),
+      (url: _url(short), end: RaceEnd.short),
     );
   });
 }

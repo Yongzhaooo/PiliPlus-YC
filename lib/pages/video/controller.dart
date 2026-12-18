@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert' show utf8, jsonDecode;
 import 'dart:io' show Platform, File;
+import 'dart:math' show max, min;
 
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/modal_bottom_sheet_layout.dart';
@@ -719,6 +720,35 @@ class VideoDetailController extends GetxController
     playerInit();
   }
 
+  /// 播放卡顿时重测 CDN，有更快的节点就从当前进度切换过去
+  Future<void> _onStall() async {
+    bool isCurrent() =>
+        !isClosed && !isQuerying && plPlayerController.cid == cid.value;
+    if (!isCurrent() || data.dash == null) return;
+
+    final video = firstVideo;
+    final bytesPerSecond = (video.bandWidth ?? 0) ~/ 8;
+    final lastStart =
+        bytesPerSecond * (data.timeLength ?? 0) ~/ 1000 -
+        CdnSelector.sampleSize;
+    final position =
+        bytesPerSecond * plPlayerController.positionInMilliseconds ~/ 1000;
+    final updated = await CdnSelector.retest(
+      video.playUrls,
+      offset: max(0, min(position, lastStart)),
+    );
+    if (!updated ||
+        !isCurrent() ||
+        !identical(video, firstVideo) ||
+        !plPlayerController.playerStatus.isPlaying) {
+      return;
+    }
+    final host = Uri.parse(VideoUtils.getCdnUrl(video.playUrls)).host;
+    if (host == Uri.tryParse(videoUrl ?? '')?.host) return;
+    SmartDialog.showToast('播放卡顿，已切换到更快的 CDN');
+    updatePlayer();
+  }
+
   Future<void>? initPlayerIfNeeded(bool autoFullScreenFlag) {
     if (_autoPlay.value ||
         (plPlayerController.preInitPlayer && !plPlayerController.processing) &&
@@ -739,6 +769,7 @@ class VideoDetailController extends GetxController
     Duration? seek = defaultST ?? playedTime;
     if (seek == .zero) seek = null;
     seek ??= getFirstSegment();
+    plPlayerController.onStall = isFileSource ? null : _onStall;
     await plPlayerController.setDataSource(
       isFileSource
           ? FileSource(
@@ -1273,6 +1304,9 @@ class VideoDetailController extends GetxController
 
   @override
   void onClose() {
+    if (plPlayerController.onStall == _onStall) {
+      plPlayerController.onStall = null;
+    }
     cid.close();
     if (isFileSource) {
       cacheLocalProgress();

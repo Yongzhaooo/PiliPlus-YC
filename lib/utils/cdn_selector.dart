@@ -1,20 +1,42 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
-import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+import 'package:flutter/foundation.dart'
+    show debugPrint, kDebugMode, visibleForTesting;
+
+/// 竞速的结束方式
+enum RaceEnd {
+  /// 有节点下完整个样本，结果可靠
+  finished,
+
+  /// 到时间无人下完，取暂时领先的；可能只是起始段突发速度快
+  timeout,
+
+  /// 文件比样本短，测不出持续速度
+  short,
+  failed,
+}
+
+typedef RaceResult = ({String? url, RaceEnd end});
 
 /// 自动择优：用当前视频的真实链接让候选 CDN 竞速，最先下完样本的胜出。
 abstract final class CdnSelector {
   /// 部分 CDN 前 8 MB 左右很快，之后明显变慢，样本要大到能越过这一段；
   /// 移动端为节省流量只取 2 MB
-  static final sampleSize = (PlatformUtils.isMobile ? 2 : 12) * 1024 * 1024;
+  static final sampleSize = (PlatformUtils.isMobile ? 2 : 16) * 1024 * 1024;
   static const raceTimeout = Duration(milliseconds: 2500);
   static const _verifyTimeout = Duration(milliseconds: 1500);
-  static const _resultTtl = Duration(minutes: 30);
+
+  /// 同一节点连续这么多次超时领先，也视为可靠（网速不足以按时下完样本）
+  static const _timeoutWinsNeeded = 3;
+  static const _retestInterval = Duration(minutes: 2);
 
   /// 测速失败或视频太短、样本不足时，很快重新测
   static const _retryTtl = Duration(minutes: 1);
@@ -26,23 +48,61 @@ abstract final class CdnSelector {
     CDNService.cos,
   ];
 
-  static String? _bestHost;
-  static DateTime? _expiresAt;
+  /// 上次测出的节点，重启后沿用，直到播放卡顿才重测
+  static String? _bestHost = GStorage.localCache.get(LocalCacheKey.bestCdnHost);
+
+  /// 结果不可靠时的重测时间，null 表示结果长期有效
+  static DateTime? _retryAt;
+  static DateTime? _lastRetest;
+  static String? _timeoutLeader;
+  static int _timeoutWins = 0;
   static Future<void>? _pending;
 
   static String? get bestHost => _bestHost;
 
+  @visibleForTesting
+  static bool get isReliable => _bestHost != null && _retryAt == null;
+
+  @visibleForTesting
+  static bool persist = true;
+
+  @visibleForTesting
   static void reset([String? host]) {
     _bestHost = host;
-    _expiresAt = host == null ? null : DateTime.now().add(_resultTtl);
+    _retryAt = null;
+    _lastRetest = null;
+    _timeoutLeader = null;
+    _timeoutWins = 0;
   }
 
-  /// 在取播放链接之前调用；结果在有效期内复用，失败时沿用备用 URL 规则。
-  static Future<void> prepare(Iterable<String> urls) async {
+  /// 在取播放链接之前调用；测过一次就一直沿用，失败时沿用备用 URL 规则。
+  static Future<void> prepare(Iterable<String> urls) =>
+      _exclusive(() => _prepare(urls.toList()));
+
+  /// 播放卡顿时调用，从 [offset] 字节处取样重测；返回是否得到新结果
+  static Future<bool> retest(Iterable<String> urls, {int offset = 0}) async {
+    final last = _lastRetest;
+    if (_pending != null ||
+        (last != null && DateTime.now().difference(last) < _retestInterval)) {
+      return false;
+    }
+    var updated = false;
+    await _exclusive(() async {
+      final result = await race(candidates(urls), offset: offset);
+      _lastRetest = DateTime.now();
+      // 全部失败多半是断网，保留原来的节点
+      if (result.url == null) return;
+      save(result);
+      updated = true;
+    });
+    return updated;
+  }
+
+  static Future<void> _exclusive(Future<void> Function() action) async {
     if (VideoUtils.cdnService != CDNService.auto) return;
     final pending = _pending;
     if (pending != null) return pending;
-    final future = _prepare(urls.toList());
+    final future = action();
     _pending = future;
     try {
       await future;
@@ -52,9 +112,12 @@ abstract final class CdnSelector {
   }
 
   static Future<void> _prepare(List<String> urls) async {
-    final expiresAt = _expiresAt;
-    if (expiresAt != null && DateTime.now().isBefore(expiresAt)) {
-      final host = _bestHost;
+    final host = _bestHost;
+    final retryAt = _retryAt;
+    final valid = retryAt == null
+        ? host != null
+        : DateTime.now().isBefore(retryAt);
+    if (valid) {
       if (host == null) return;
       final url = resolve(urls);
       if (url == null) return;
@@ -64,10 +127,23 @@ abstract final class CdnSelector {
         return;
       }
     }
+    save(await race(candidates(urls)));
+  }
 
-    final (url: winner, :enough) = await race(candidates(urls));
-    _bestHost = winner == null ? null : Uri.parse(winner).host;
-    _expiresAt = DateTime.now().add(enough ? _resultTtl : _retryTtl);
+  @visibleForTesting
+  static void save(RaceResult result) {
+    final url = result.url;
+    final host = _bestHost = url == null ? null : Uri.parse(url).host;
+    var reliable = result.end == RaceEnd.finished;
+    if (result.end == RaceEnd.timeout) {
+      _timeoutWins = host == _timeoutLeader ? _timeoutWins + 1 : 1;
+      _timeoutLeader = host;
+      reliable = _timeoutWins >= _timeoutWinsNeeded;
+    }
+    _retryAt = reliable ? null : DateTime.now().add(_retryTtl);
+    if (reliable && persist) {
+      GStorage.localCache.put(LocalCacheKey.bestCdnHost, _bestHost);
+    }
     if (kDebugMode) debugPrint('CDN auto select: $_bestHost');
   }
 
@@ -118,23 +194,33 @@ abstract final class CdnSelector {
         : Uri.parse(source).replace(host: host).toString();
   }
 
-  /// 同时下载样本，最先完成的胜出；超时则取已下载最多的，全部失败时 url 为 null。
-  /// enough 表示结果不是由不足 size 的短文件得出的
-  static Future<({String? url, bool enough})> race(
+  /// 同时下载样本，最先完成的胜出；超时则取已下载最多的，全部失败时 url 为 null
+  static Future<RaceResult> race(
     List<String> urls, {
     int? size,
+    int offset = 0,
     Duration timeout = raceTimeout,
   }) async {
-    if (urls.isEmpty) return (url: null, enough: false);
+    if (urls.isEmpty) return (url: null, end: RaceEnd.failed);
     final limit = size ?? sampleSize;
+    // 主 isolate 要兼顾界面，接收速度不足以区分快的节点
+    return Isolate.run(() => _race(urls, limit, offset, timeout));
+  }
+
+  static Future<RaceResult> _race(
+    List<String> urls,
+    int limit,
+    int offset,
+    Duration timeout,
+  ) async {
     final client = HttpClient()..connectionTimeout = timeout;
-    final completer = Completer<({String? url, bool enough})>();
+    final completer = Completer<RaceResult>();
     final received = List.filled(urls.length, 0);
     var remaining = urls.length;
 
-    void finish(String? url, {bool enough = true}) {
+    void finish(String? url, RaceEnd end) {
       if (!completer.isCompleted) {
-        completer.complete((url: url, enough: url != null && enough));
+        completer.complete((url: url, end: url == null ? RaceEnd.failed : end));
       }
     }
 
@@ -154,7 +240,7 @@ abstract final class CdnSelector {
         request.headers
           ..set(HttpHeaders.userAgentHeader, BrowserUa.pc)
           ..set(HttpHeaders.refererHeader, 'https://www.bilibili.com')
-          ..set(HttpHeaders.rangeHeader, 'bytes=0-${limit - 1}');
+          ..set(HttpHeaders.rangeHeader, 'bytes=$offset-${offset + limit - 1}');
         final response = await request.close();
         if (response.statusCode != HttpStatus.ok &&
             response.statusCode != HttpStatus.partialContent) {
@@ -166,17 +252,20 @@ abstract final class CdnSelector {
           if (received[index] >= limit) break;
         }
         if (received[index] > 0) {
-          finish(urls[index], enough: received[index] >= limit);
+          finish(
+            urls[index],
+            received[index] >= limit ? RaceEnd.finished : RaceEnd.short,
+          );
         }
       } catch (_) {
         // 中途断开的节点不可靠，不参与超时后的比较
         received[index] = 0;
       } finally {
-        if (--remaining == 0) finish(leader());
+        if (--remaining == 0) finish(leader(), RaceEnd.timeout);
       }
     }
 
-    final timer = Timer(timeout, () => finish(leader()));
+    final timer = Timer(timeout, () => finish(leader(), RaceEnd.timeout));
     for (var i = 0; i < urls.length; i++) {
       unawaited(probe(i));
     }

@@ -48,6 +48,7 @@ import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/stall_detector.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -902,6 +903,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     int? rotate,
   ) async {
     isBuffering.value = false;
+    _stallDetector.onJump();
     _heartDuration = 0;
     danmakuController?.clear();
 
@@ -968,6 +970,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (_videoPlayerController case final ctr? when (ctr.current.isNotEmpty)) {
       var media = ctr.current.last;
       if (!isLive) media = media.copyWith(start: ctr.state.position);
+      _stallDetector.onJump();
       return ctr.open(media, play: true);
     }
     return null;
@@ -1105,6 +1108,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }),
       stream.buffering.listen((bool buffering) {
         isBuffering.value = buffering;
+        _stallDetector.onBuffering(buffering);
         if (!playerStatus.isCompleted) {
           _stopWakeLockTimer();
           _updatePlaybackState();
@@ -1176,8 +1180,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     ];
   }
 
+  /// 播放卡顿时的回调，由视频页设置
+  VoidCallback? onStall;
+
+  late final _stallDetector = StallDetector(() {
+    if (isBuffering.value &&
+        playerStatus.isPlaying &&
+        !isLive &&
+        dataSource is NetworkSource) {
+      onStall?.call();
+    }
+  });
+
   /// 移除事件监听
   void _removeListeners() {
+    _stallDetector.cancel();
     _subscriptions?.forEach((e) => e.cancel());
     _subscriptions?.clear();
     _subscriptions = null;
@@ -1188,6 +1205,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (_playerCount == 0) return;
 
     _heartDuration = position.inSeconds;
+    _stallDetector.onJump();
 
     danmakuController?.clear();
     try {

@@ -266,6 +266,7 @@ abstract final class LocalCacheKey {
       blackMids = 'blackMids',
       danmakuFilterRules = 'danmakuFilterRules',
       mixinKey = 'mixinKey',
+      bestCdnHost = 'bestCdnHost',
       timeStamp = 'timeStamp';
 }
 
