@@ -21,6 +21,11 @@ apply_standard_settings(${BINARY_NAME})
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 
 # Add dependency libraries. Add any application-specific dependencies here.
+# libflutter_linux_gtk.so 自带并导出 _Unwind_RaiseException，无法处理 LuaJIT、OpenAL
+# 等库抛出的异常，会在播放时崩溃；让系统的 libgcc_s 排在它前面
+# https://github.com/bggRGjQaUbCoE/PiliPlus/issues/3728
+target_link_options(${BINARY_NAME} PRIVATE "LINKER:--no-as-needed")
+target_link_libraries(${BINARY_NAME} PRIVATE gcc_s)
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 
