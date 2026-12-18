@@ -8,6 +8,7 @@ import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/models_new/download/bili_download_media_file_info.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/cdn_selector.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:collection/collection.dart';
@@ -59,6 +60,7 @@ abstract final class DownloadHttp {
           response.supportFormats!,
           Pref.preferCodecs,
         );
+        await CdnSelector.prepare(videoDash.playUrls);
         final videoUrl = VideoUtils.getCdnUrl(videoDash.playUrls);
 
         entry
@@ -121,6 +123,7 @@ abstract final class DownloadHttp {
         );
       } else {
         final first = response.durl!.first;
+        await CdnSelector.prepare(first.playUrls);
         final List<Type1Segment> segmentList = [
           Type1Segment(
             backupUrls: [],

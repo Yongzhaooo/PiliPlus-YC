@@ -7,6 +7,7 @@ import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart'
     show AudioItem, VideoItem, FormatItem;
 import 'package:PiliPlus/models_new/live/live_room_play_info/codec.dart';
+import 'package:PiliPlus/utils/cdn_selector.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
@@ -31,12 +32,22 @@ abstract final class VideoUtils {
     r'^https?://(?:(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?:\:\d{1,5})?/v\d/resource)',
   );
 
+  static bool isMirrorUrl(String url) => _mirrorRegex.hasMatch(url);
+
   static String getCdnUrl(
     Iterable<String> urls, {
     CDNService? defaultCDNService,
     bool isAudio = false,
   }) {
     defaultCDNService ??= cdnService;
+
+    if (defaultCDNService == CDNService.auto) {
+      if (!(isAudio && disableAudioCDN)) {
+        final url = CdnSelector.resolve(urls);
+        if (url != null) return url;
+      }
+      defaultCDNService = CDNService.backupUrl;
+    }
 
     if (defaultCDNService == CDNService.baseUrl) {
       return urls.first;
