@@ -224,10 +224,7 @@ dependency_overrides:
       path: media_kit_native_event_loop
       ref: native
   media_kit_video:
-    git:
-      url: https://github.com/bggRGjQaUbCoE/media-kit.git
-      path: media_kit_video
-      ref: native
+    path: third_party/media_kit_video
 
 dev_dependencies:
   flutter_test:
