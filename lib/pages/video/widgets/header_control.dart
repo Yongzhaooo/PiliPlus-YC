@@ -14,6 +14,7 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/audio_normalization.dart';
 import 'package:PiliPlus/models/common/channel_balance_mode.dart';
+import 'package:PiliPlus/models/common/harsh_mic_mode.dart';
 import 'package:PiliPlus/models/common/super_resolution_type.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
@@ -390,6 +391,24 @@ class HeaderControlState extends State<HeaderControl>
                         enumItemBuilder(ChannelBalanceMode.supported),
                     onSelected: (value, setState) {
                       plPlayerController.setChannelBalance(value);
+                      setState();
+                    },
+                    descPosType: .subtitle,
+                    descStyle: subTitleStyle,
+                  ),
+                if (HarshMicMode.supported)
+                  PopupListTile<HarshMicMode>(
+                    dense: true,
+                    leading: const Icon(Icons.mic_off_outlined, size: 20),
+                    title: const Text('炸麦抑制（仅当前视频）', style: titleStyle),
+                    titleStyle: theme.textTheme.bodyLarge,
+                    value: () {
+                      final value = plPlayerController.harshMic;
+                      return (value, value.label);
+                    },
+                    itemBuilder: (_) => enumItemBuilder(HarshMicMode.values),
+                    onSelected: (value, setState) {
+                      plPlayerController.setHarshMic(value);
                       setState();
                     },
                     descPosType: .subtitle,

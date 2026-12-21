@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:PiliPlus/models/common/channel_balance_mode.dart';
+import 'package:PiliPlus/models/common/harsh_mic_mode.dart';
 import 'package:PiliPlus/models/video/play/url.dart' show Volume;
 import 'package:PiliPlus/utils/channel_balance.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -98,8 +99,13 @@ mixin AudioNormalizationMixin {
   late ChannelBalanceMode channelBalance = Pref.channelBalance;
   final _balance = ChannelBalanceDetector();
 
-  bool get _measureBalance =>
-      Platform.isLinux && !isLive && channelBalance != .disable;
+  /// 只对当前视频生效，不保存：用在正常视频上会损失音质和立体声
+  HarshMicMode harshMic = HarshMicMode.disable;
+
+  bool get _balanceEnabled =>
+      !isLive && channelBalance != .disable && !harshMic.singleChannel;
+
+  bool get _measureBalance => Platform.isLinux && _balanceEnabled;
 
   String? _boost;
   String _appliedAf = '';
@@ -113,9 +119,11 @@ mixin AudioNormalizationMixin {
       if (audioDenoise && supportDenoise && !isLive) _denoiseAf,
       if (_measureBalance)
         ?_balance.filter
-      else if (Platform.isAndroid && !isLive && channelBalance == .enable)
+      else if (Platform.isAndroid && _balanceEnabled)
         // 声道不联动，各自归一化到相近响度
         'dynaudnorm=f=250:g=15:n=0',
+      if (!isLive && HarshMicMode.supported)
+        ?harshMic.af(fullFilters: Platform.isLinux),
       ?_boost,
     ].join(',');
     if (af == _appliedAf) return;

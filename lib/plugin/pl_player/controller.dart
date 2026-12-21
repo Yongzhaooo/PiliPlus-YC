@@ -12,6 +12,7 @@ import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/audio_normalization.dart';
 import 'package:PiliPlus/models/common/channel_balance_mode.dart';
+import 'package:PiliPlus/models/common/harsh_mic_mode.dart';
 import 'package:PiliPlus/models/common/super_resolution_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/user/danmaku_rule.dart';
@@ -898,6 +899,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   Timer? _balanceTimer;
   int? _balanceCid;
+  String? _harshMicBvid;
 
   void setAudioDenoise(bool value) {
     audioDenoise = value;
@@ -910,6 +912,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (!tempPlayerConf) {
       setting.put(SettingBoxKey.channelBalance, value.index);
     }
+    resetChannelBalance();
+    applyAudioFilters(_videoPlayerController);
+  }
+
+  void setHarshMic(HarshMicMode value) {
+    harshMic = value;
     resetChannelBalance();
     applyAudioFilters(_videoPlayerController);
   }
@@ -1005,6 +1013,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     // 同一视频切换清晰度或 CDN 时沿用已测得的均衡
     if (cid == null || cid != _balanceCid) resetChannelBalance();
     _balanceCid = cid;
+    // 同一视频的其他分 P 通常是同一支麦克风，沿用
+    if (_bvid == null || _bvid != _harshMicBvid) harshMic = .disable;
+    _harshMicBvid = _bvid;
     applyAudioFilters(player);
 
     final Map<String, String> extras = {
