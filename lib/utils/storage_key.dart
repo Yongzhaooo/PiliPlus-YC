@@ -99,6 +99,8 @@ abstract final class SettingBoxKey {
       showHotRcmd = 'showHotRcmd',
       audioNormalization = 'audioNormalization',
       fallbackNormalization = 'fallbackNormalization',
+      audioDenoise = 'audioDenoise',
+      channelBalance = 'channelBalance',
       superResolutionType = 'superResolutionType',
       preInitPlayer = 'preInitPlayer',
       mainTabBarView = 'mainTabBarView',

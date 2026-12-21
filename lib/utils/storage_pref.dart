@@ -5,6 +5,7 @@ import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recogniz
 import 'package:PiliPlus/common/widgets/pair.dart';
 import 'package:PiliPlus/http/sponsor_block_api.dart';
 import 'package:PiliPlus/models/common/bar_hide_type.dart';
+import 'package:PiliPlus/models/common/channel_balance_mode.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamic_badge_mode.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
 import 'package:PiliPlus/models/common/dynamic/up_panel_position.dart';
@@ -480,6 +481,22 @@ abstract final class Pref {
 
   static String get fallbackNormalization =>
       _setting.get(SettingBoxKey.fallbackNormalization, defaultValue: '0');
+
+  static bool get audioDenoise =>
+      _setting.get(SettingBoxKey.audioDenoise, defaultValue: false);
+
+  static ChannelBalanceMode get channelBalance {
+    final index = _setting.get(SettingBoxKey.channelBalance);
+    final mode = index is int
+        ? ChannelBalanceMode.values.elementAtOrNull(index)
+        : null;
+    if (mode != null && ChannelBalanceMode.supported.contains(mode)) {
+      return mode;
+    }
+    return ChannelBalanceMode.supported.contains(ChannelBalanceMode.auto)
+        ? ChannelBalanceMode.auto
+        : ChannelBalanceMode.disable;
+  }
 
   static SuperResolutionType get superResolutionType {
     SuperResolutionType? superResolutionType;
