@@ -12,6 +12,8 @@ import 'package:PiliPlus/http/danmaku_block.dart';
 import 'package:PiliPlus/http/live.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
+import 'package:PiliPlus/models/common/audio_normalization.dart';
+import 'package:PiliPlus/models/common/channel_balance_mode.dart';
 import 'package:PiliPlus/models/common/super_resolution_type.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
@@ -374,6 +376,43 @@ class HeaderControlState extends State<HeaderControl>
                   descPosType: .subtitle,
                   descStyle: subTitleStyle,
                 ),
+                if (ChannelBalanceMode.supported.isNotEmpty)
+                  PopupListTile<ChannelBalanceMode>(
+                    dense: true,
+                    leading: const Icon(Icons.balance, size: 20),
+                    title: const Text('左右声道均衡', style: titleStyle),
+                    titleStyle: theme.textTheme.bodyLarge,
+                    value: () {
+                      final value = plPlayerController.channelBalance;
+                      return (value, value.label);
+                    },
+                    itemBuilder: (_) =>
+                        enumItemBuilder(ChannelBalanceMode.supported),
+                    onSelected: (value, setState) {
+                      plPlayerController.setChannelBalance(value);
+                      setState();
+                    },
+                    descPosType: .subtitle,
+                    descStyle: subTitleStyle,
+                  ),
+                if (AudioNormalizationMixin.supportDenoise)
+                  Builder(
+                    builder: (context) => ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.noise_aware, size: 20),
+                      title: const Text('音频降噪', style: titleStyle),
+                      subtitle: Text(
+                        plPlayerController.audioDenoise ? '开启' : '关闭',
+                        style: subTitleStyle,
+                      ),
+                      onTap: () {
+                        plPlayerController.setAudioDenoise(
+                          !plPlayerController.audioDenoise,
+                        );
+                        (context as Element).markNeedsBuild();
+                      },
+                    ),
+                  ),
                 if (PlatformUtils.isMobile)
                   if (plPlayerController.videoPlayerController
                       case final player?)

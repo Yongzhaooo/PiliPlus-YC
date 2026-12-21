@@ -1,7 +1,9 @@
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
+import 'package:PiliPlus/models/common/channel_balance_mode.dart';
 import 'package:PiliPlus/models/video/play/url.dart' show Volume;
+import 'package:PiliPlus/utils/channel_balance.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:media_kit/media_kit.dart' show Player;
 
@@ -81,7 +83,72 @@ mixin AudioNormalizationMixin {
     return {_kNormalizationKey: audioNormalization};
   }
 
-  String? _alimiter;
+  bool get isLive;
+
+  /// 降噪：afftdn 只压低稳定的底噪（电流声、风扇声）
+  static final bool supportDenoise = Platform.isLinux;
+  static const _denoiseAf = 'afftdn=nr=20:nf=-40';
+
+  static const _statsLabel = 'pili_stats';
+  static const _statsAf =
+      '@$_statsLabel:astats=metadata=1:reset=24'
+      ':measure_perchannel=RMS_level:measure_overall=none';
+
+  late bool audioDenoise = Pref.audioDenoise;
+  late ChannelBalanceMode channelBalance = Pref.channelBalance;
+  final _balance = ChannelBalanceDetector();
+
+  bool get _measureBalance =>
+      Platform.isLinux && !isLive && channelBalance != .disable;
+
+  String? _boost;
+  String _appliedAf = '';
+
+  /// 所有 af 滤镜统一在这里拼接，避免互相覆盖。直播页没有开关，不启用增强
+  void applyAudioFilters(Player? player) {
+    if (player == null) return;
+    final af = [
+      // 统计放在最前，测的始终是均衡前的原始电平
+      if (_measureBalance) _statsAf,
+      if (audioDenoise && supportDenoise && !isLive) _denoiseAf,
+      if (_measureBalance)
+        ?_balance.filter
+      else if (Platform.isAndroid && !isLive && channelBalance == .enable)
+        // 声道不联动，各自归一化到相近响度
+        'dynaudnorm=f=250:g=15:n=0',
+      ?_boost,
+    ].join(',');
+    if (af == _appliedAf) return;
+    player.setProperty('af', af);
+    _appliedAf = af;
+  }
+
+  void onAudioPlayerCreated() => _appliedAf = '';
+
+  void resetChannelBalance() => _balance.reset();
+
+  /// 播放中定时调用。返回 true 表示刚从未均衡变为均衡
+  bool sampleChannelBalance(Player player) {
+    if (!_measureBalance) return false;
+    // 单声道和环绕声不处理，pan 会把环绕声压成立体声
+    if (player.getProperty('audio-params/channel-count') != '2') {
+      _balance.reset();
+      applyAudioFilters(player);
+      return false;
+    }
+    double? level(int channel) => ChannelBalanceDetector.parseDb(
+      player.getProperty(
+        'af-metadata/$_statsLabel/lavfi.astats.$channel.RMS_level',
+      ),
+    );
+    final left = level(1);
+    final right = level(2);
+    if (left == null || right == null) return false;
+    final wasActive = _balance.filter != null;
+    if (!_balance.add(left, right, auto: channelBalance == .auto)) return false;
+    applyAudioFilters(player);
+    return !wasActive;
+  }
 
   /// mpv 的 volume 属性是三次方曲线（`gain = (volume / 100) ^ 3`），且这层
   /// 增益直接乘在 PCM 样值上：200% 就是 8 倍（+18dB），300% 是 27 倍
@@ -103,22 +170,11 @@ mixin AudioNormalizationMixin {
   Future<void>? setVolumeCapped(Player? player, double volume) {
     assert(volume >= 0);
     if (player == null) return null;
-    final boost = _boostAf(volume);
-    if (boost == null) {
-      if (_alimiter != null) {
-        player.setProperty('af', '');
-        _alimiter = null;
-      }
-      return player.setVolume(volume * 100);
-    } else {
-      // 拖动音量时增益连续变化，重建滤镜链开销偏大，
-      // 增益按 0.5dB 取整，值未变化时跳过
-      if (_alimiter != boost) {
-        player.setProperty('af', boost);
-        _alimiter = boost;
-      }
-      return player.setVolume(100);
-    }
+    // 拖动音量时增益连续变化，重建滤镜链开销偏大，
+    // 增益按 0.5dB 取整，值未变化时跳过
+    _boost = _boostAf(volume);
+    applyAudioFilters(player);
+    return player.setVolume(_boost == null ? volume * 100 : 100);
   }
 
   /// [volume] > 1.0 时返回防削波的增益滤镜串，否则返回 null。

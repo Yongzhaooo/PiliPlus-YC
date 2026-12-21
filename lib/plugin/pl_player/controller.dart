@@ -11,6 +11,7 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/audio_normalization.dart';
+import 'package:PiliPlus/models/common/channel_balance_mode.dart';
 import 'package:PiliPlus/models/common/super_resolution_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/user/danmaku_rule.dart';
@@ -132,6 +133,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   final RxBool controlsLock = false.obs;
 
   final RxBool isFullScreen = false.obs;
+  @override
   bool isLive = false;
 
   bool _isVertical = false;
@@ -894,6 +896,32 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
+  Timer? _balanceTimer;
+  int? _balanceCid;
+
+  void setAudioDenoise(bool value) {
+    audioDenoise = value;
+    if (!tempPlayerConf) setting.put(SettingBoxKey.audioDenoise, value);
+    applyAudioFilters(_videoPlayerController);
+  }
+
+  void setChannelBalance(ChannelBalanceMode value) {
+    channelBalance = value;
+    if (!tempPlayerConf) {
+      setting.put(SettingBoxKey.channelBalance, value.index);
+    }
+    resetChannelBalance();
+    applyAudioFilters(_videoPlayerController);
+  }
+
+  void _sampleChannelBalance(Timer _) {
+    final player = _videoPlayerController;
+    if (player == null || !playerStatus.isPlaying || isBuffering.value) return;
+    if (sampleChannelBalance(player) && channelBalance == .auto) {
+      SmartDialog.showToast('检测到左右声道不对称，已自动均衡');
+    }
+  }
+
   Future<Player> _initPlayer() async {
     assert(_videoPlayerController == null);
     final opt = {
@@ -912,6 +940,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       ),
     );
 
+    onAudioPlayerCreated();
     // >100% 的音量走 af 增益+限幅，避免直接放大 mpv volume 导致削波
     await setVolumeCapped(
       player,
@@ -972,6 +1001,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         await setShader();
       }
     }
+
+    // 同一视频切换清晰度或 CDN 时沿用已测得的均衡
+    if (cid == null || cid != _balanceCid) resetChannelBalance();
+    _balanceCid = cid;
+    applyAudioFilters(player);
 
     final Map<String, String> extras = {
       if (dataSource is FileSource)
@@ -1090,6 +1124,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 播放事件监听
   void _startListeners(NativePlayer player) {
     assert(_subscriptions == null);
+    if (Platform.isLinux) {
+      _balanceTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        _sampleChannelBalance,
+      );
+    }
     final stream = player.stream;
     _subscriptions = [
       /// playing
@@ -1263,6 +1303,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 移除事件监听
   void _removeListeners() {
     _stallDetector.cancel();
+    _balanceTimer?.cancel();
+    _balanceTimer = null;
     _subscriptions?.forEach((e) => e.cancel());
     _subscriptions?.clear();
     _subscriptions = null;
