@@ -256,20 +256,40 @@ abstract final class RequestUtils {
     emote?.forEach((key, value) {
       value['size'] = value['meta']['size'];
     });
-    return ReplyInfo.create()..mergeFromProto3Json(
-      res
-        ..['content'].remove('members')
-        ..['id'] = res['rpid']
-        ..['member']['name'] = res['member']['uname']
-        ..['member']['face'] = res['member']['avatar']
-        ..['member']['level'] = res['member']['level_info']['current_level']
-        ..['member']['vipStatus'] = res['member']['vip']['vipStatus']
-        ..['member']['vipType'] = res['member']['vip']['vipType']
-        ..['member']['officialVerifyType'] =
-            res['member']['official_verify']['type']
-        ..['content']['emotes'] = emote,
-      ignoreUnknownFields: true,
-    );
+    final reply = ReplyInfo.create()
+      ..mergeFromProto3Json(
+        res
+          ..['content'].remove('members')
+          ..['id'] = res['rpid']
+          ..['member']['name'] = res['member']['uname']
+          ..['member']['face'] = res['member']['avatar']
+          ..['member']['level'] = res['member']['level_info']['current_level']
+          ..['member']['vipStatus'] = res['member']['vip']['vipStatus']
+          ..['member']['vipType'] = res['member']['vip']['vipType']
+          ..['member']['officialVerifyType'] =
+              res['member']['official_verify']['type']
+          ..['content']['emotes'] = emote,
+        ignoreUnknownFields: true,
+      );
+    // 评论卡片读的是 memberV2，而该接口只返回旧版 member
+    final member = reply.member;
+    final memberV2 = reply.ensureMemberV2();
+    memberV2.ensureBasic()
+      ..mid = member.mid
+      ..name = member.name
+      ..sex = member.sex
+      ..face = member.face
+      ..level = member.level;
+    memberV2.ensureOfficial().verifyType = member.officialVerifyType;
+    memberV2.ensureVip()
+      ..type = member.vipType
+      ..status = member.vipStatus;
+    memberV2.ensureSenior().isSeniorMember = member.isSeniorMember;
+    if (res['member']['pendant']?['image'] case final String image
+        when image.isNotEmpty) {
+      memberV2.ensureGarb().pendantImage = image;
+    }
+    return reply;
   }
 
   // static Future<dynamic> getWwebid(mid) async {
