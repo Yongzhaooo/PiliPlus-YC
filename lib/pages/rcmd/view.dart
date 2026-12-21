@@ -25,6 +25,18 @@ class _RcmdPageState extends State<RcmdPage>
   final controller = Get.put(RcmdController());
 
   @override
+  void initState() {
+    super.initState();
+    controller.refreshCount = () {
+      final scrollController = controller.scrollController;
+      if (!scrollController.hasClients) return null;
+      return gridDelegate.countToFill(
+        scrollController.position.viewportDimension * 3 / 4,
+      );
+    };
+  }
+
+  @override
   bool get wantKeepAlive => true;
 
   @override

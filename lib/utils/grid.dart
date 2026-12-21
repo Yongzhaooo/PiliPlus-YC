@@ -83,6 +83,15 @@ class SliverGridDelegateWithExtentAndRatio extends SliverGridDelegate {
     return true;
   }
 
+  /// 填满 [mainAxisExtent] 高度所需的条数，按整行向上取整
+  /// 尚未布局时返回 null
+  int? countToFill(double mainAxisExtent) => switch (layoutCache) {
+    final SliverGridRegularTileLayout layout =>
+      max(1, (mainAxisExtent / layout.mainAxisStride).ceil()) *
+          layout.crossAxisCount,
+    _ => null,
+  };
+
   SliverGridLayout? layoutCache;
   double? crossAxisExtentCache;
 
